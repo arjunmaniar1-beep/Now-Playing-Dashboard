@@ -44,7 +44,7 @@ button svg { fill: currentColor; }
 
 #lyrics { display: none; position: relative; flex: 1; min-height: 0; overflow: hidden; margin-top: 2.5vmin;
   -webkit-mask-image: linear-gradient(transparent, #000 16%, #000 84%, transparent); mask-image: linear-gradient(transparent, #000 16%, #000 84%, transparent); }
-#lyrics.sync { padding: 30vh 0; }
+#lyrics.sync::before, #lyrics.sync::after { content: ""; display: block; height: 30vh; }
 #lyrics.plain { overflow-y: auto; -webkit-mask-image: none; mask-image: none; }
 #lyrics .ln { font-size: clamp(22px, 4.8vmin, 58px); font-weight: 700; line-height: 1.2; letter-spacing: -.01em; padding: 1.1vmin 0; opacity: .28; transition: opacity .4s; }
 #lyrics .ln.on { opacity: 1; }
@@ -262,16 +262,16 @@ async function loadLyrics(it) {
   const dur = Math.round(it.duration_ms / 1000), artist = it.artists[0].name;
   const get = async url => { try { const r = await fetch(url); return r.ok ? await r.json() : null; } catch { return null; } };
   let d = await get("https://lrclib.net/api/get?" + new URLSearchParams({ track_name: it.name, artist_name: artist, album_name: it.album.name, duration: dur }));
-  if (!d) {   // fall back to a looser search, keeping only results of about the same length
+  if (!d || (!d.syncedLyrics && !d.plainLyrics)) {   // no lyrics on the exact match: try a looser search, keeping results of about the same length
     const list = await get("https://lrclib.net/api/search?" + new URLSearchParams({ track_name: it.name.replace(/\s*[-–(\[].*$/, ""), artist_name: artist })) || [];
     const near = list.filter(x => Math.abs(x.duration - dur) <= 5);
-    d = near.find(x => x.syncedLyrics) || near[0] || null;
+    const better = near.find(x => x.syncedLyrics) || near.find(x => x.plainLyrics);
+    if (better) d = better; else if (!d) d = near[0] || null;
   }
   if (!lyr || lyr.id !== id) return;                  // song changed while loading
-  if (d && d.instrumental) lyr.status = "instrumental";
-  else if (d && d.syncedLyrics && parseLrc(d.syncedLyrics).length) { lyr.status = "ok"; lyr.synced = parseLrc(d.syncedLyrics); }
+  if (d && d.syncedLyrics && parseLrc(d.syncedLyrics).length) { lyr.status = "ok"; lyr.synced = parseLrc(d.syncedLyrics); }
   else if (d && d.plainLyrics) { lyr.status = "ok"; lyr.plain = d.plainLyrics; }
-  else lyr.status = "none";
+  else lyr.status = d && d.instrumental ? "instrumental" : "none";
   drawLyrics(); curLine = -2; syncLyrics(position());
 }
 
