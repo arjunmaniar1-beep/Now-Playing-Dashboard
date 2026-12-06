@@ -15,7 +15,7 @@
 html, body { height: 100%; }
 body { font-family: "Bricolage Grotesque", system-ui, sans-serif; color: #fff; overflow: hidden;
   background: radial-gradient(120% 120% at 15% 0%, var(--c1), var(--c2) 70%) fixed; }
-#app { height: 100%; display: grid; grid-template-rows: auto 1fr; padding: 4vmin; }
+#app { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); padding: 4vmin; }
 #clock { justify-self: end; font-size: clamp(22px, 5vmin, 56px); font-weight: 300; font-variant-numeric: tabular-nums; opacity: .9; }
 
 #player { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6vmin; align-items: center; min-height: 0; }
@@ -38,6 +38,26 @@ button svg { fill: currentColor; }
 #next svg { width: 70%; height: 70%; }
 #fs { position: fixed; top: 3.5vmin; left: 4vmin; width: 6vmin; height: 6vmin; min-width: 40px; min-height: 40px; background: rgba(255,255,255,.14); }
 #fs svg { width: 55%; height: 55%; }
+#lbtn { width: 8vmin; height: 8vmin; min-width: 48px; min-height: 48px; }
+#lbtn svg { width: 62%; height: 62%; }
+#lbtn.on { background: rgba(255,255,255,.22); }
+
+#lyrics { display: none; position: relative; flex: 1; min-height: 0; overflow: hidden; margin-top: 2.5vmin;
+  -webkit-mask-image: linear-gradient(transparent, #000 16%, #000 84%, transparent); mask-image: linear-gradient(transparent, #000 16%, #000 84%, transparent); }
+#lyrics.sync { padding: 30vh 0; }
+#lyrics.plain { overflow-y: auto; -webkit-mask-image: none; mask-image: none; }
+#lyrics .ln { font-size: clamp(22px, 4.8vmin, 58px); font-weight: 700; line-height: 1.2; letter-spacing: -.01em; padding: 1.1vmin 0; opacity: .28; transition: opacity .4s; }
+#lyrics .ln.on { opacity: 1; }
+#lyrics .note { font-size: clamp(18px, 3vmin, 32px); opacity: .7; }
+#lyrics .plainText { white-space: pre-wrap; font-size: clamp(18px, 3.4vmin, 36px); line-height: 1.5; }
+#player.lyricsOn { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); align-items: stretch; align-content: stretch; }
+#player.lyricsOn #art { display: none; }
+#player.lyricsOn #info { display: flex; flex-direction: column; min-height: 0; }
+#player.lyricsOn #lyrics { display: block; }
+#player.lyricsOn #title { font-size: clamp(20px, 4vmin, 40px); }
+#player.lyricsOn #artist { font-size: clamp(14px, 2.4vmin, 26px); margin-top: .6vmin; }
+#player.lyricsOn #bar { margin-top: 2vmin; }
+#player.lyricsOn #controls { margin-top: 2.5vmin; }
 
 .center { align-self: center; justify-self: center; text-align: center; max-width: 560px; width: 100%; display: grid; gap: 2vmin; }
 .center h1 { font-size: clamp(26px, 5vmin, 48px); }
@@ -76,11 +96,13 @@ input { font: inherit; padding: 12px 14px; border-radius: 10px; border: 1px soli
     <div id="info">
       <h2 id="title"></h2>
       <p id="artist"></p>
+      <div id="lyrics"></div>
       <div id="bar"><div id="fill"></div></div>
       <div id="times"><span id="now">0:00</span><span id="total">0:00</span></div>
       <div id="controls">
         <button id="pp" aria-label="Play or pause"></button>
         <button id="next" aria-label="Next song"><svg viewBox="0 0 24 24"><path d="M6 6l9 6-9 6zM16 6h2v12h-2z"/></svg></button>
+        <button id="lbtn" aria-label="Show lyrics" aria-pressed="false"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 3h15a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H8l-4 4V4a1 1 0 0 1 1-1zM7 7h10v2H7zM7 11h7v2H7z"/></svg></button>
       </div>
     </div>
   </section>
@@ -102,6 +124,7 @@ const show = id => ["setup", "idle", "player"].forEach(n => $("#" + n).hidden = 
 function toast(t) { const m = $("#msg"); m.textContent = t; m.hidden = false; setTimeout(() => m.hidden = true, 3500); }
 
 let state = null, stamp = 0, shownId = null;
+let lyricsOn = false, lyr = null, curLine = -1;
 
 /* ---------- clock ---------- */
 const tickClock = () => $("#clock").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -158,7 +181,8 @@ function render() {
   if (!it) { shownId = null; return show("idle"); }
   show("player");
   if (it.id !== shownId) {
-    shownId = it.id;
+    shownId = it.id; lyr = null; curLine = -1;
+    if (lyricsOn) loadLyrics(it);
     $("#title").textContent = it.name;
     $("#artist").textContent = it.artists ? it.artists.map(a => a.name).join(", ") : (it.show ? it.show.name : "");
     $("#total").textContent = fmt(it.duration_ms);
@@ -175,6 +199,7 @@ setInterval(() => {            // smooth progress bar between polls
   const p = position();
   $("#fill").style.width = (p / state.item.duration_ms * 100) + "%";
   $("#now").textContent = fmt(p);
+  syncLyrics(p);
 }, 250);
 
 /* ---------- background colour from artwork ---------- */
@@ -207,6 +232,67 @@ $("#art").onload = e => {
     root.setProperty("--c1", `hsl(${h}, ${s}%, 36%)`);
     root.setProperty("--c2", `hsl(${h}, ${s * 0.7}%, 7%)`);
   } catch (err) { /* image blocked: keep previous colours */ }
+};
+
+/* ---------- lyrics (from lrclib.net, free, no key) ---------- */
+const parseLrc = txt => txt.split("\n").flatMap(line => {
+  const tags = [...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+  const text = line.replace(/\[[^\]]*\]/g, "").trim();
+  return tags.map(m => ({ t: m[1] * 60 + parseFloat(m[2]), text }));
+}).sort((a, b) => a.t - b.t);
+
+function drawLyrics() {
+  const box = $("#lyrics");
+  box.replaceChildren(); box.scrollTop = 0;
+  box.classList.toggle("sync", !!(lyr && lyr.synced));
+  box.classList.toggle("plain", !!(lyr && lyr.plain));
+  const add = (text, cls) => { const p = document.createElement("p"); p.className = cls; p.textContent = text; box.append(p); return p; };
+  if (!lyr || lyr.status === "loading") return add("Loading lyrics…", "note");
+  if (lyr.status === "none") return add("No lyrics found for this song.", "note");
+  if (lyr.status === "instrumental") return add("Instrumental", "note");
+  if (lyr.synced) lyr.els = lyr.synced.map(l => add(l.text || "♪", "ln"));
+  else add(lyr.plain, "plainText");
+}
+
+async function loadLyrics(it) {
+  if (lyr && lyr.id === it.id) return;
+  const id = it.id;
+  lyr = { id, status: "loading" }; drawLyrics();
+  if (!it.artists) { lyr.status = "none"; return drawLyrics(); }
+  const dur = Math.round(it.duration_ms / 1000), artist = it.artists[0].name;
+  const get = async url => { try { const r = await fetch(url); return r.ok ? await r.json() : null; } catch { return null; } };
+  let d = await get("https://lrclib.net/api/get?" + new URLSearchParams({ track_name: it.name, artist_name: artist, album_name: it.album.name, duration: dur }));
+  if (!d) {   // fall back to a looser search, keeping only results of about the same length
+    const list = await get("https://lrclib.net/api/search?" + new URLSearchParams({ track_name: it.name.replace(/\s*[-–(\[].*$/, ""), artist_name: artist })) || [];
+    const near = list.filter(x => Math.abs(x.duration - dur) <= 5);
+    d = near.find(x => x.syncedLyrics) || near[0] || null;
+  }
+  if (!lyr || lyr.id !== id) return;                  // song changed while loading
+  if (d && d.instrumental) lyr.status = "instrumental";
+  else if (d && d.syncedLyrics && parseLrc(d.syncedLyrics).length) { lyr.status = "ok"; lyr.synced = parseLrc(d.syncedLyrics); }
+  else if (d && d.plainLyrics) { lyr.status = "ok"; lyr.plain = d.plainLyrics; }
+  else lyr.status = "none";
+  drawLyrics(); curLine = -2; syncLyrics(position());
+}
+
+function syncLyrics(p) {
+  if (!lyricsOn || !lyr || !lyr.synced || !lyr.els) return;
+  const t = p / 1000 + 0.2;
+  let i = -1;
+  for (let k = 0; k < lyr.synced.length && lyr.synced[k].t <= t; k++) i = k;
+  if (i === curLine) return;
+  curLine = i;
+  lyr.els.forEach((e, k) => e.classList.toggle("on", k === i));
+  const box = $("#lyrics"), el = lyr.els[Math.max(i, 0)];
+  box.scrollTo({ top: el.offsetTop - box.clientHeight / 2 + el.clientHeight / 2, behavior: "smooth" });
+}
+
+$("#lbtn").onclick = () => {
+  lyricsOn = !lyricsOn;
+  $("#player").classList.toggle("lyricsOn", lyricsOn);
+  $("#lbtn").classList.toggle("on", lyricsOn);
+  $("#lbtn").setAttribute("aria-pressed", lyricsOn);
+  if (lyricsOn && state && state.item) { loadLyrics(state.item); curLine = -2; syncLyrics(position()); }
 };
 
 /* ---------- controls ---------- */
